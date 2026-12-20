@@ -234,7 +234,7 @@ class VisitorCounter:
     """Unique visitors per site per day.
 
     edge-proxy sends one line per request with the visitor's IP and user agent. Only page
-    loads count (200 + text/html, no bots). Each is reduced to a keyed hash with a random
+    loads count (200 or 304, HTML or a browser navigation; no bots). Each is reduced to a keyed hash with a random
     salt that lives in memory only and is replaced at midnight (UK time), so a visitor can't
     be linked across days and no IP or user agent is ever stored. The day's hashes stay in
     memory; only the counts go to SQLite (/state/visitors.db, table daily, kept forever).
@@ -291,7 +291,9 @@ class VisitorCounter:
                 continue
 
     def add(self, rec):
-        if int(rec["s"]) != 200 or not str(rec.get("ct", "")).startswith("text/html"):
+        # 304 = a cached page checked again; it has no content type, so browsers' Sec-Fetch-Dest decides
+        page = str(rec.get("ct", "")).startswith("text/html") or rec.get("d") == "document"
+        if int(rec["s"]) not in (200, 304) or not page:
             return
         host = self.host_of(rec.get("h", ""))
         ip = visitor_ip(rec.get("ip", ""))
