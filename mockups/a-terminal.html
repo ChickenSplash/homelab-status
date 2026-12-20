@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homelab · A · terminal</title>
+<style>
+  /* Colours from the homelab's palette.json (preset "green"). The real page would load them from it. */
+  :root {
+    --bg: #0d150d; --panel: #111a11; --line: #40493e; --dim: #8a9386;
+    --fg: #dce5d6; --primary: #00e553; --secondary: #a7d0b6; --tertiary: #90d4c0;
+    --warn: #e6c449; --error: #ffb4ab;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.35 "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+    padding: 24px; min-height: 100vh;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 22px; grid-template-columns: 1.6fr 1fr; }
+  .box { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 18px 16px 14px; background: var(--panel); }
+  .box > h2 {
+    position: absolute; top: -0.75em; left: 12px; margin: 0; padding: 0 6px;
+    font-size: 14px; font-weight: 600; background: var(--bg); color: var(--primary);
+  }
+  .box > h2 sup { color: var(--dim); font-weight: 400; margin-right: 2px; }
+  .box > .meta { position: absolute; top: -0.75em; right: 12px; padding: 0 6px; background: var(--bg); color: var(--dim); }
+  .wide { grid-column: 1 / -1; }
+  header { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--dim); }
+  header b { color: var(--primary); }
+  .graph { white-space: pre; line-height: 1; font-size: 13px; letter-spacing: -0.5px; overflow: hidden; }
+  .graph .r0 { color: #ff7b72; } .graph .r1 { color: #ffa657; } .graph .r2 { color: var(--warn); }
+  .graph .r3, .graph .r4 { color: var(--tertiary); } .graph .r5, .graph .r6, .graph .r7 { color: var(--primary); }
+  .stats { display: flex; gap: 2ch; margin-top: 10px; color: var(--dim); flex-wrap: wrap; }
+  .stats b { color: var(--fg); font-weight: 600; }
+  .bar { white-space: pre; }
+  .bar .on { color: var(--primary); } .bar .off { color: var(--line); }
+  .row { display: grid; grid-template-columns: 7ch 1fr 9ch; gap: 1ch; margin: 6px 0; }
+  .row .lbl { color: var(--secondary); }
+  .row .val { text-align: right; }
+  .sub { color: var(--dim); margin: 2px 0 10px 8ch; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); padding: 2px 1ch 6px 0; }
+  td { padding: 3px 1ch 3px 0; white-space: nowrap; }
+  tr:hover td { background: #1a251a; }
+  .st-running { color: var(--primary); } .st-exited { color: var(--error); } .st-restarting { color: var(--warn); }
+  .proj { color: var(--dim); }
+  a { color: var(--tertiary); text-decoration: none; } a:hover { text-decoration: underline; }
+  .num { text-align: right; }
+  footer { grid-column: 1 / -1; color: var(--dim); display: flex; justify-content: space-between; }
+  .cursor { display: inline-block; width: 1ch; background: var(--primary); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; } .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span><b>ecorreia@homelab</b>:~$ status<span class="cursor">&nbsp;</span></span><span id="clock"></span></header>
+
+  <section class="box">
+    <h2><sup>¹</sup>cpu</h2><span class="meta" id="cpuMeta"></span>
+    <div class="graph" id="cpuGraph"></div>
+    <div class="stats" id="cpuStats"></div>
+  </section>
+
+  <section class="box">
+    <h2><sup>²</sup>mem · disk</h2>
+    <div id="mem"></div>
+  </section>
+
+  <section class="box wide">
+    <h2><sup>³</sup>containers</h2><span class="meta" id="ctrMeta"></span>
+    <table>
+      <thead><tr><th></th><th>name</th><th class="hide-sm">project</th><th>cpu</th><th class="num">mem</th><th class="hide-sm">uptime</th><th class="hide-sm">site</th></tr></thead>
+      <tbody id="ctrs"></tbody>
+    </table>
+  </section>
+
+  <footer><span>mock data · updates every 2 s</span><span>theme: green (follows theme-apply)</span></footer>
+</div>
+<script src="mock-data.js"></script>
+<script>
+  const BLOCKS = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+  const ROWS = 8;
+  const bar = (pct, width) => {
+    const on = Math.round((pct / 100) * width);
+    return `<span class="on">${'■'.repeat(on)}</span><span class="off">${'■'.repeat(width - on)}</span>`;
+  };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+
+  function graph(values, cols) {
+    const vals = values.slice(-cols);
+    let out = '';
+    for (let r = ROWS - 1; r >= 0; r--) {
+      let line = '';
+      for (const v of vals) {
+        const eighths = Math.round((v / 100) * ROWS * 8);
+        line += BLOCKS[Math.max(0, Math.min(8, eighths - r * 8))];
+      }
+      out += `<span class="r${ROWS - 1 - r}">${line}</span>\n`;
+    }
+    return out;
+  }
+
+  MOCK.subscribe((m) => {
+    const now = m.now();
+    const el = document.getElementById('cpuGraph');
+    const cols = Math.max(20, Math.floor(el.clientWidth / 7.6));
+    el.innerHTML = graph(m.cpu, cols);
+    document.getElementById('cpuMeta').textContent = `${now.cpu.toFixed(0)}%`;
+    document.getElementById('cpuStats').innerHTML =
+      `<span>${m.host.cpuModel} · <b>${m.host.cores}</b> cores</span>` +
+      `<span>load <b>${m.load.join(' ')}</b></span><span>up <b>${m.host.uptime}</b></span>`;
+
+    const ramGiB = m.gib(now.ram);
+    document.getElementById('mem').innerHTML =
+      `<div class="row"><span class="lbl">ram</span><span class="bar">${bar(now.ram, 24)}</span><span class="val">${now.ram.toFixed(0)}%</span></div>` +
+      `<div class="sub">${ramGiB} / ${m.host.ramTotalGiB} GiB</div>` +
+      `<div class="row"><span class="lbl">disk /</span><span class="bar">${bar(now.disk, 24)}</span><span class="val">${now.disk.toFixed(0)}%</span></div>` +
+      `<div class="sub">${m.diskGiB(now.disk)} / ${m.host.diskTotalGiB} GiB · btrfs</div>` +
+      `<div class="row"><span class="lbl">ctrs</span><span class="bar">${bar((m.running() / m.containers.length) * 100, 24)}</span><span class="val">${m.running()}/${m.containers.length}</span></div>`;
+
+    document.getElementById('ctrMeta').textContent = `${m.running()}/${m.containers.length} running`;
+    document.getElementById('ctrs').innerHTML = m.containers.map((k) => `
+      <tr>
+        <td class="st-${k.state}">${k.state === 'running' ? '●' : k.state === 'restarting' ? '◐' : '○'}</td>
+        <td>${esc(k.name)}</td>
+        <td class="proj hide-sm">${esc(k.project)}</td>
+        <td class="bar">${bar(Math.min(100, k.cpu * 20), 10)} ${k.cpu.toFixed(1).padStart(4)}%</td>
+        <td class="num">${k.mem ? k.mem + ' MiB' : '·'}</td>
+        <td class="proj hide-sm">${esc(k.uptime)}</td>
+        <td class="hide-sm">${k.url ? `<a href="https://${esc(k.url)}">${esc(k.url.replace('.chickensplash.dpdns.org', '') || 'apex')}</a>` : ''}</td>
+      </tr>`).join('');
+    document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-GB');
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homelab · D · rack</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: #d6d9de; padding: 32px 16px 48px;
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(800px 500px at 50% 0%, #20262f 0%, #0b0d10 70%);
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { text-align: center; font: 600 13px/1 ui-monospace, monospace; letter-spacing: .4em; color: #7d8794; margin: 0 0 20px; }
+
+  /* Control panel with gauges */
+  .panel {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 18px 22px 14px;
+    border-radius: 10px 10px 4px 4px; margin-bottom: 14px;
+    background: linear-gradient(180deg, #3a3f47, #2a2e34 40%, #24282d);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 10px 30px rgba(0,0,0,.5);
+  }
+  .gauge { text-align: center; }
+  .gauge svg { width: 100%; max-width: 220px; display: block; margin: 0 auto; }
+  .gauge .needle { transition: transform 1.2s cubic-bezier(.3,1.6,.5,1); transform-origin: 100px 100px; }
+  .gauge .end { font: 600 10px/1 ui-monospace, monospace; fill: #7d8794; text-anchor: middle; }
+  .gauge .end.red, .gauge .end.green { font-size: 13px; font-weight: 700; }
+  .gauge .end.red { fill: #e5484d; } .gauge .end.green { fill: #2fbf5b; }
+  .gauge .cap { display: block; margin-top: 2px; font: 600 11px/1 ui-monospace, monospace; letter-spacing: .25em; color: #9aa3ae; }
+  .gauge .readout { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 3px; background: #0a0f0a;
+                    color: #6dff7f; font: 600 14px/1.2 ui-monospace, monospace; box-shadow: inset 0 0 6px rgba(0,0,0,.9); text-shadow: 0 0 6px rgba(109,255,127,.6); }
+
+  /* Rack */
+  .rack { padding: 10px 26px; border-radius: 6px; background: #15181c; position: relative;
+          box-shadow: inset 0 0 0 2px #262a30, 0 20px 40px rgba(0,0,0,.6); }
+  .rack::before, .rack::after {
+    content: ""; position: absolute; top: 10px; bottom: 10px; width: 14px;
+    background: repeating-linear-gradient(180deg, #2b3037 0 6px, #0c0e10 6px 10px, #2b3037 10px 17px);
+    border-radius: 2px;
+  }
+  .rack::before { left: 6px; } .rack::after { right: 6px; }
+  .unit {
+    height: 40px; margin: 3px 0; border-radius: 3px; display: grid; align-items: center; gap: 12px; padding: 0 14px;
+    grid-template-columns: auto auto 1fr 104px 90px 96px; cursor: pointer; position: relative;
+    transition: transform .25s ease, box-shadow .25s ease;
+    background: linear-gradient(180deg, #3b4048 0%, #2c3036 50%, #262a2f 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.1), inset 0 -1px 0 rgba(0,0,0,.5);
+  }
+  .unit:hover { box-shadow: inset 0 1px 0 rgba(255,255,255,.16), inset 0 -1px 0 rgba(0,0,0,.5), 0 0 0 1px #4a5260; }
+  .unit:focus-visible { outline: 2px solid #4aa8ff; outline-offset: 1px; }
+  .unit.open { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 6px 14px rgba(0,0,0,.6); z-index: 1; }
+  .unit.blank { cursor: default; grid-template-columns: none; }
+  .unit.blank:hover { box-shadow: none; }
+  .unit.blank { background: repeating-linear-gradient(90deg, #22262b 0 3px, #1b1e22 3px 6px); height: 18px; }
+  .leds { display: flex; gap: 6px; }
+  .led { width: 8px; height: 8px; border-radius: 50%; background: #333; box-shadow: inset 0 1px 1px rgba(0,0,0,.6); }
+  .led.pwr.running { background: #47ff7a; box-shadow: 0 0 8px #47ff7a; }
+  .led.pwr.exited { background: #ff4757; box-shadow: 0 0 8px #ff4757; }
+  .led.pwr.restarting { background: #ffb020; box-shadow: 0 0 8px #ffb020; animation: blink .6s steps(1) infinite; }
+  .led.act { background: #4aa8ff; box-shadow: 0 0 6px #4aa8ff; animation: blink var(--rate, 1s) steps(1) infinite; }
+  .led.act.off { animation: none; background: #333; box-shadow: none; }
+  @keyframes blink { 50% { opacity: .15; } }
+  .tape {
+    background: #f3f1ea; color: #111; padding: 2px 8px; border-radius: 2px; font: 700 12px/1.3 "Courier New", monospace;
+    letter-spacing: .04em; transform: rotate(var(--tilt, 0deg)); box-shadow: 0 1px 2px rgba(0,0,0,.5); white-space: nowrap;
+  }
+  .proj { color: #7d8794; font: 11px/1 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj a { color: #4aa8ff; text-decoration: none; text-transform: none; letter-spacing: 0; }
+  .lcd { text-align: right; white-space: nowrap; padding: 3px 7px; border-radius: 2px; background: #0a0f0a; color: #6dff7f;
+         font: 600 12px/1.2 ui-monospace, monospace; box-shadow: inset 0 0 5px rgba(0,0,0,.9); }
+  .unit.exited .lcd { color: #ff4757; } .unit.restarting .lcd { color: #ffb020; }
+  .lcd .i { color: #4aa8ff; } .lcd .o { color: #ffb020; }
+  .lcd.req { color: #ffb020; text-shadow: 0 0 5px rgba(255,176,32,.5); }
+  .lcd.req.none { visibility: hidden; }
+
+  /* Pull-out drawer under a unit */
+  .drawer { max-height: 0; overflow: hidden; transition: max-height .35s ease; margin: 0 10px; }
+  .drawer.open { max-height: 240px; }
+  .drawer .tray {
+    margin: -2px 0 6px; padding: 14px 16px 12px; border-radius: 0 0 4px 4px; background: #101215;
+    box-shadow: inset 0 8px 12px -8px rgba(0,0,0,.9), inset 0 0 0 1px #23272d;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
+  }
+  .chart h4 { margin: 0 0 6px; font: 600 10px/1 ui-monospace, monospace; letter-spacing: .2em; color: #7d8794; display: flex; justify-content: space-between; }
+  .chart h4 span { letter-spacing: 0; color: #aab2bc; }
+  .chart svg { width: 100%; height: 84px; display: block; background: #0a0f0a; border-radius: 3px;
+               box-shadow: inset 0 0 8px rgba(0,0,0,.9); }
+  .chart .note { height: 84px; display: grid; place-items: center; text-align: center; color: #565e69; font: 11px/1.4 ui-monospace, monospace; background: #0c0e11; border-radius: 3px; }
+  .chart .axis { display: flex; justify-content: space-between; color: #565e69; font: 10px/1 ui-monospace, monospace; margin-top: 4px; }
+
+  /* Network appliance at the top of the rack */
+  .netunit {
+    margin: 3px 0 3px; padding: 14px 16px; border-radius: 3px; display: grid; gap: 18px; align-items: center;
+    grid-template-columns: 1.25fr 1fr auto;
+    background: linear-gradient(180deg, #424852 0%, #30353c 45%, #292d33 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), inset 0 -1px 0 rgba(0,0,0,.5);
+  }
+  .meters { display: grid; grid-template-columns: 44px 1fr 92px; gap: 8px 10px; align-items: center; }
+  .meters .tape { grid-column: 1 / -1; justify-self: start; }
+  .ml { font: 700 11px/1 ui-monospace, monospace; letter-spacing: .1em; }
+  .ml.i { color: #4aa8ff; } .ml.o { color: #ffb020; }
+  .segs { display: flex; gap: 2px; height: 14px; padding: 2px; background: #0a0c0e; border-radius: 2px; box-shadow: inset 0 0 4px #000; }
+  .seg { flex: 1; border-radius: 1px; background: #1b1f24; transition: background .15s, box-shadow .15s; }
+  .segs.i .seg.on { background: #4aa8ff; box-shadow: 0 0 5px rgba(74,168,255,.7); }
+  .segs.o .seg.on { background: #ffb020; box-shadow: 0 0 5px rgba(255,176,32,.7); }
+  .segs .seg.peak { background: #fff !important; box-shadow: 0 0 6px #fff; }
+  .scale { grid-column: 2; display: flex; justify-content: space-between; color: #7d8794; font: 9px/1 ui-monospace, monospace; margin-top: -4px; }
+  .scope { position: relative; }
+  .scope svg { width: 100%; height: 96px; display: block; border-radius: 4px; background: #061006;
+               box-shadow: inset 0 0 14px rgba(0,0,0,.95), 0 0 0 2px #1c2026, 0 0 0 3px #4a5059; }
+  .scope .lbl { position: absolute; left: 8px; font: 600 9px/1 ui-monospace, monospace; letter-spacing: .15em; }
+  .scope .lbl.i { top: 6px; color: #4aa8ff; } .scope .lbl.o { bottom: 6px; color: #ffb020; }
+  .scope .lbl.t { right: 8px; left: auto; top: 6px; color: #3d6b3d; }
+  .counter { text-align: right; }
+  .counter .cap { font: 600 10px/1 ui-monospace, monospace; letter-spacing: .2em; color: #9aa3ae; }
+  .seg7 { position: relative; margin: 6px 0 8px; padding: 5px 9px; background: #120b02; border-radius: 3px;
+          box-shadow: inset 0 0 8px #000; font: 700 26px/1 ui-monospace, monospace; text-align: right; letter-spacing: .06em; }
+  .seg7 .val { color: #ffb020; text-shadow: 0 0 8px rgba(255,176,32,.7); }
+  .counter .small { font: 11px/1.6 ui-monospace, monospace; color: #9aa3ae; white-space: nowrap; }
+  .counter .i, .chart .i { color: #4aa8ff; } .counter .o, .chart .o { color: #ffb020; }
+  .counter .small b { color: #e3e7ec; font-weight: 600; }
+  .floor { height: 22px; margin: 0 20px; position: relative; background: linear-gradient(180deg, rgba(0,0,0,.5), transparent); border-radius: 0 0 50% 50%; }
+  footer { text-align: center; color: #565e69; font-size: 12px; margin-top: 10px; }
+  @media (max-width: 760px) {
+    .netunit { grid-template-columns: 1fr; }
+    .counter { text-align: left; }
+    .drawer .tray { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .unit { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+    .unit .tape { justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .panel { gap: 4px; }
+    .gauge .readout { font-size: 11px; padding: 3px 6px; white-space: nowrap; }
+    .unit .proj, .unit .lcd.req, .unit .lcd.cpu { display: none; }
+    .panel { padding: 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>HOMELAB · RACK 01</h1>
+  <div class="panel" id="panel"></div>
+  <div class="rack">
+    <div class="netunit">
+      <div class="meters">
+        <span class="tape">network · enp1s0</span>
+        <span class="ml i">IN ↓</span><div class="segs i" id="seg-in"></div><span class="lcd" id="r-in"></span>
+        <span class="ml o">OUT ↑</span><div class="segs o" id="seg-out"></div><span class="lcd" id="r-out"></span>
+        <div class="scale"><span>1K</span><span>10K</span><span>100K</span><span>1M</span><span>10M</span><span>100M</span></div>
+      </div>
+      <div class="scope">
+        <svg id="scope" viewBox="0 0 300 100" preserveAspectRatio="none"></svg>
+        <span class="lbl i">IN</span><span class="lbl o">OUT</span><span class="lbl t">LAST 2 MIN</span>
+      </div>
+      <div class="counter">
+        <div class="cap">REQUESTS TODAY</div>
+        <div class="seg7"><span class="val" id="req"></span></div>
+        <div class="small" id="reqmin"></div>
+        <div class="small" id="today"></div>
+      </div>
+    </div>
+    <div id="rack"></div>
+  </div>
+  <div class="floor"></div>
+  <footer>mock data · blue LED blinks with network traffic · click a unit to pull out its last 24 h<br>request counts will come from the logging proxy (planned)</footer>
+</div>
+<script src="mock-data.js"></script>
+<script>
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const pt = (deg, r) => [100 + r * Math.cos((deg * Math.PI) / 180), 100 + r * Math.sin((deg * Math.PI) / 180)];
+  const arc = (from, to, r) => {
+    const a = 180 + from * 1.8, b = 180 + to * 1.8;
+    const [x1, y1] = pt(a, r), [x2, y2] = pt(b, r);
+    return `M${x1},${y1}A${r},${r} 0 0 1 ${x2},${y2}`;
+  };
+  // Usage gauges run green to red. The disk gauge is a fuel gauge for free space: E (red) to F (green).
+  function gaugeSvg(id, fuel = false) {
+    const zones = fuel
+      ? [[0, 15, '#e5484d'], [15, 40, '#e8b020'], [40, 100, '#2fbf5b']]
+      : [[0, 60, '#2fbf5b'], [60, 85, '#e8b020'], [85, 100, '#e5484d']];
+    // End labels sit centred under each end of the colour band (x = 100 ± 84).
+    const [lo, hi] = fuel ? [['E', 'red'], ['F', 'green']] : [['0', ''], ['100', '']];
+    let ticks = '';
+    for (let v = 0; v <= 100; v += 10) {
+      const major = v % 50 === 0, d = 180 + v * 1.8, [x1, y1] = pt(d, 72), [x2, y2] = pt(d, major ? 62 : 66);
+      ticks += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${major ? '#e3e7ec' : '#8d96a1'}" stroke-width="${major ? 2 : 1}" stroke-linecap="round"/>`;
+    }
+    return `<svg viewBox="0 0 200 124">
+      <defs>
+        <radialGradient id="face-${id}" cx="50%" cy="100%" r="100%">
+          <stop offset="0" stop-color="#22262c"/><stop offset="1" stop-color="#121519"/>
+        </radialGradient>
+        <linearGradient id="glass-${id}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff" stop-opacity=".09"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+        <radialGradient id="hub-${id}" cx="35%" cy="30%" r="70%">
+          <stop offset="0" stop-color="#9aa2ad"/><stop offset="1" stop-color="#3b4149"/>
+        </radialGradient>
+        <filter id="shadow-${id}" x="-50%" y="-50%" width="200%" height="200%">
+          <feDropShadow dx="1.5" dy="2" stdDeviation="1.2" flood-color="#000" flood-opacity=".6"/>
+        </filter>
+      </defs>
+      <path d="M4,100 A96,96 0 0 1 196,100 Z" fill="url(#face-${id})" stroke="#4a5059" stroke-width="1.5"/>
+      <path d="${arc(0, 100, 84)}" stroke="#0b0d10" stroke-width="14" fill="none"/>
+      ${zones.map(([a, b, col]) => `<path d="${arc(a, b, 84)}" stroke="${col}" stroke-width="9" fill="none"/>`).join('')}
+      ${ticks}
+      <g class="needle" id="${id}" filter="url(#shadow-${id})">
+        <path d="M97.4,104 L100,28 L102.6,104 Z" fill="#ff4d3a"/>
+        <path d="M98,100 L100,114 L102,100 Z" fill="#7a2219"/>
+      </g>
+      <circle cx="100" cy="100" r="7.5" fill="url(#hub-${id})" stroke="#15181c" stroke-width="1.5"/>
+      <circle cx="100" cy="100" r="2" fill="#15181c"/>
+      <path d="M4,100 A96,96 0 0 1 196,100 Z" fill="url(#glass-${id})"/>
+      <text x="16" y="118" class="end ${lo[1]}">${lo[0]}</text>
+      <text x="184" y="118" class="end ${hi[1]}">${hi[0]}</text>
+    </svg>`;
+  }
+  document.getElementById('panel').innerHTML = [['cpu', 'CPU'], ['ram', 'RAM'], ['disk', 'DISK FREE']].map(([k, cap]) => `
+    <div class="gauge">${gaugeSvg('n-' + k, k === 'disk')}<div class="cap">${cap}</div><div class="readout" id="r-${k}"></div></div>`).join('');
+
+  // ---- Network unit ----
+  const SEGS = 32;
+  const segFrac = (kib) => Math.max(0, Math.min(1, Math.log10(Math.max(kib, 1)) / 5)); // 1 KiB/s .. 100 MiB/s, log scale
+  ['in', 'out'].forEach((d) => {
+    document.getElementById('seg-' + d).innerHTML = '<span class="seg"></span>'.repeat(SEGS);
+  });
+  const peaks = { in: 0, out: 0 };
+  function meter(d, kib) {
+    const lit = Math.round(segFrac(kib) * SEGS);
+    peaks[d] = Math.max(lit, peaks[d] - 1);
+    document.querySelectorAll(`#seg-${d} .seg`).forEach((el, i) => {
+      el.classList.toggle('on', i < lit);
+      el.classList.toggle('peak', i === peaks[d] - 1 && peaks[d] > lit);
+    });
+    document.getElementById('r-' + d).textContent = MOCK.rate(kib);
+  }
+  function scope(m) {
+    const n = m.net.liveIn.length, step = 300 / (n - 1);
+    const h = (kib) => segFrac(kib) * 46;
+    const top = m.net.liveIn.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(50 - h(v)).toFixed(1)}`).join('');
+    const bot = m.net.liveOut.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(50 + h(v)).toFixed(1)}`).join('');
+    let grid = '';
+    for (let x = 0; x <= 300; x += 30) grid += `<line x1="${x}" y1="0" x2="${x}" y2="100" stroke="#0f2a0f"/>`;
+    for (let y = 10; y < 100; y += 20) grid += `<line x1="0" y1="${y}" x2="300" y2="${y}" stroke="#0f2a0f"/>`;
+    document.getElementById('scope').innerHTML = `${grid}
+      <line x1="0" y1="50" x2="300" y2="50" stroke="#1f4a1f"/>
+      <path d="${top}L300,50L0,50Z" fill="rgba(74,168,255,.18)"/>
+      <path d="${bot}L300,50L0,50Z" fill="rgba(255,176,32,.16)"/>
+      <path d="${top}" fill="none" stroke="#6cbcff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <path d="${bot}" fill="none" stroke="#ffc04d" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  }
+
+  // ---- Rack, built once so LED animations are not restarted on each update ----
+  const tilt = () => (Math.random() * 2.4 - 1.2).toFixed(2) + 'deg';
+  const rack = document.getElementById('rack');
+  let last = null;
+  rack.innerHTML = MOCK.containers.map((k, i) => {
+    const gap = last && last !== k.project ? '<div class="unit blank"></div>' : '';
+    last = k.project;
+    return `${gap}<div class="unit ${k.state}" id="u-${i}" data-i="${i}" tabindex="0" role="button" aria-expanded="false">
+      <span class="leds"><span class="led pwr ${k.state}"></span><span class="led act"></span></span>
+      <span class="tape" style="--tilt:${tilt()}">${esc(k.name)}</span>
+      <span class="proj">${k.url ? `<a href="https://${esc(k.url)}">${esc(k.url)}</a>` : esc(k.project)}</span>
+      <span class="lcd net"></span>
+      <span class="lcd req ${k.url ? '' : 'none'}"></span>
+      <span class="lcd cpu"></span>
+    </div>
+    <div class="drawer" id="d-${i}"><div class="tray"></div></div>`;
+  }).join('');
+
+  // ---- Drawer charts (24 h) ----
+  const W = 300, H = 84;
+  const peakOf = (arr) => Math.max(1, ...arr);
+  function lineChart(vals, max, color) {
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <path d="${MOCK.areaPath(vals, W, H, max)}" fill="${color}" fill-opacity=".15"/>
+      <path d="${MOCK.linePath(vals, W, H, max)}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  function netChart(inv, outv) {
+    const max = peakOf([...inv, ...outv]);
+    const half = H / 2, step = W / (inv.length - 1);
+    const p = (vals, dir) => vals.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(half - dir * Math.sqrt(v / max) * (half - 2)).toFixed(1)}`).join(''); // square-root scale keeps quiet hours visible next to bursts
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line x1="0" y1="${half}" x2="${W}" y2="${half}" stroke="#1f4a1f" vector-effect="non-scaling-stroke"/>
+      <path d="${p(inv, 1)}L${W},${half}L0,${half}Z" fill="#4aa8ff" fill-opacity=".25"/>
+      <path d="${p(outv, -1)}L${W},${half}L0,${half}Z" fill="#ffb020" fill-opacity=".25"/>
+      <path d="${p(inv, 1)}" fill="none" stroke="#6cbcff" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+      <path d="${p(outv, -1)}" fill="none" stroke="#ffc04d" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>`;
+  }
+  function barChart(vals) {
+    const max = peakOf(vals), bw = W / vals.length;
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${vals.map((v, i) => {
+      const h = (v / max) * (H - 6);
+      return `<rect x="${(i * bw + 1.5).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${(bw - 3).toFixed(1)}" height="${h.toFixed(1)}" fill="#ffb020" fill-opacity=".8"/>`;
+    }).join('')}</svg>`;
+  }
+  const axis = '<div class="axis"><span>24 h ago</span><span>12 h</span><span>now</span></div>';
+  function drawer(k) {
+    const sum = (a) => a.reduce((s, v) => s + v, 0) * 600 / 1048576; // KiB/s samples every 10 min -> GiB
+    return `
+      <div class="chart"><h4>CPU<span>peak ${Math.max(...k.cpuHist).toFixed(0)}%</span></h4>${lineChart(k.cpuHist, 100, '#6dff7f')}${axis}</div>
+      <div class="chart"><h4>NETWORK<span><span class="i">↓${sum(k.inHist).toFixed(2)}</span> <span class="o">↑${sum(k.outHist).toFixed(2)}</span> GiB</span></h4>${netChart(k.inHist, k.outHist)}${axis}</div>
+      <div class="chart">${k.url
+        ? `<h4>REQUESTS / HOUR<span>${k.reqToday.toLocaleString('en-GB')} today</span></h4>${barChart(k.reqHours)}${axis}`
+        : `<h4>REQUESTS</h4><div class="note">not public<br>reached only from inside the homelab</div>`}</div>`;
+  }
+  function toggle(u) {
+    const i = u.dataset.i, d = document.getElementById('d-' + i);
+    const open = !d.classList.contains('open');
+    if (open) d.firstElementChild.innerHTML = drawer(MOCK.containers[i]);
+    d.classList.toggle('open', open);
+    u.classList.toggle('open', open);
+    u.setAttribute('aria-expanded', open);
+  }
+  rack.addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
+    const u = e.target.closest('.unit[data-i]');
+    if (u) toggle(u);
+  });
+  rack.addEventListener('keydown', (e) => {
+    const u = e.target.closest('.unit[data-i]');
+    if (u && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(u); }
+  });
+
+  MOCK.subscribe((m) => {
+    const now = m.now();
+    const free = m.host.diskTotalGiB - m.diskGiB(now.disk);
+    [['cpu', now.cpu, `${now.cpu.toFixed(0)}%`],
+     ['ram', now.ram, `${m.gib(now.ram)} / ${m.host.ramTotalGiB} GiB`],
+     ['disk', 100 - now.disk, `${Math.round(free)} GiB free`]]
+      .forEach(([k, v, txt]) => {
+        document.getElementById('n-' + k).style.transform = `rotate(${-90 + v * 1.8}deg)`;
+        document.getElementById('r-' + k).textContent = txt;
+      });
+
+    meter('in', m.net.liveIn.at(-1));
+    meter('out', m.net.liveOut.at(-1));
+    scope(m);
+    document.getElementById('req').textContent = m.net.reqToday();
+    document.getElementById('reqmin').innerHTML = `<b>${m.net.reqPerMin.at(-1)}</b> req/min now`;
+    document.getElementById('today').innerHTML = `today <span class="i">↓</span><b>${m.net.todayInGiB.toFixed(2)}</b> <span class="o">↑</span><b>${m.net.todayOutGiB.toFixed(2)}</b> GiB`;
+
+    m.containers.forEach((k, i) => {
+      const u = document.getElementById('u-' + i);
+      const act = u.querySelector('.act');
+      const traffic = k.netIn + k.netOut;
+      act.classList.toggle('off', k.state !== 'running' || traffic < 0.5);
+      act.style.setProperty('--rate', `${Math.max(0.1, 1.4 - segFrac(traffic) * 0.3).toFixed(2)}s`);
+      const running = k.state === 'running';
+      u.querySelector('.lcd.net').innerHTML = running
+        ? `<span class="i">↓${m.rateShort(k.netIn)}</span> <span class="o">↑${m.rateShort(k.netOut)}</span>` : '—';
+      if (k.url) u.querySelector('.lcd.req').textContent = `${k.reqToday.toLocaleString('en-GB')} req`;
+      u.querySelector('.lcd.cpu').textContent = running ? `${k.cpu.toFixed(1)}% ${k.mem}M` : k.state.toUpperCase();
+    });
+  });
+</script>
+</body>
+</html>

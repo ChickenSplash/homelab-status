@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homelab · C · minimal</title>
+<style>
+  :root { --fg: #f2f2f2; --dim: #6f6f6f; --hair: #1c1c1c; --ok: #f2f2f2; --bad: #ff5a5a; --warn: #ffc14d; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #000; color: var(--fg); font: 300 16px/1.5 "Helvetica Neue", Inter, system-ui, sans-serif; padding: 8vh 6vw; min-height: 100vh; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .top { display: flex; justify-content: space-between; color: var(--dim); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
+  .headline { font-size: clamp(32px, 5vw, 56px); font-weight: 200; letter-spacing: -0.02em; margin: 6vh 0 8vh; }
+  .headline em { font-style: normal; color: var(--dim); }
+  .big { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5vw; margin-bottom: 10vh; }
+  .big .n { font-size: clamp(56px, 9vw, 120px); font-weight: 100; line-height: 1; letter-spacing: -0.05em; font-variant-numeric: tabular-nums; }
+  .big .n sup { font-size: .3em; color: var(--dim); vertical-align: top; margin-left: 4px; letter-spacing: 0; }
+  .big .l { color: var(--dim); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin: 14px 0 18px; display: flex; justify-content: space-between; }
+  .big svg { width: 100%; height: 60px; display: block; overflow: visible; }
+  ol { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 5vw; }
+  li { display: flex; gap: 12px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--hair); break-inside: avoid; }
+  li .name { flex: 1; }
+  li .name a { color: inherit; text-decoration: none; border-bottom: 1px solid #333; }
+  li .name a:hover { border-color: var(--fg); }
+  li .u { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+  li.exited .name, li.exited .u { color: var(--bad); }
+  li.restarting .name, li.restarting .u { color: var(--warn); }
+  .section { color: var(--dim); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; margin-bottom: 18px; }
+  footer { margin-top: 10vh; color: #3a3a3a; font-size: 12px; }
+  @media (max-width: 760px) { .big { grid-template-columns: 1fr; } ol { columns: 1; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><span>homelab</span><span id="clock"></span></div>
+  <div class="headline" id="headline"></div>
+
+  <div class="big">
+    <div><div class="n" id="n-cpu"></div><div class="l"><span>CPU</span><span>24 h</span></div><svg id="g-cpu" viewBox="0 0 300 60" preserveAspectRatio="none"></svg></div>
+    <div><div class="n" id="n-ram"></div><div class="l"><span>Memory</span><span id="l-ram"></span></div><svg id="g-ram" viewBox="0 0 300 60" preserveAspectRatio="none"></svg></div>
+    <div><div class="n" id="n-disk"></div><div class="l"><span>Disk</span><span id="l-disk"></span></div><svg id="g-disk" viewBox="0 0 300 60" preserveAspectRatio="none"></svg></div>
+  </div>
+
+  <div class="section">Containers</div>
+  <ol id="list"></ol>
+  <footer>mock data</footer>
+</div>
+<script src="mock-data.js"></script>
+<script>
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const line = (vals, max = 100) =>
+    `<path d="${MOCK.linePath(vals, 300, 60, max)}" fill="none" stroke="#f2f2f2" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
+    `<line x1="0" x2="300" y1="59.5" y2="59.5" stroke="#1c1c1c" vector-effect="non-scaling-stroke"/>`;
+
+  MOCK.subscribe((m) => {
+    const now = m.now(), run = m.running(), total = m.containers.length;
+    document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('headline').innerHTML = run === total
+      ? `Everything is running. <em>${total} containers, up ${m.host.uptime}.</em>`
+      : `${run} of ${total} running. <em>Up ${m.host.uptime}.</em>`;
+    document.getElementById('n-cpu').innerHTML = `${now.cpu.toFixed(0)}<sup>%</sup>`;
+    document.getElementById('n-ram').innerHTML = `${now.ram.toFixed(0)}<sup>%</sup>`;
+    document.getElementById('n-disk').innerHTML = `${now.disk.toFixed(0)}<sup>%</sup>`;
+    document.getElementById('l-ram').textContent = `${m.gib(now.ram)} / ${m.host.ramTotalGiB} GiB`;
+    document.getElementById('l-disk').textContent = `${m.diskGiB(now.disk)} / ${m.host.diskTotalGiB} GiB`;
+    document.getElementById('g-cpu').innerHTML = line(m.cpu);
+    document.getElementById('g-ram').innerHTML = line(m.ram);
+    document.getElementById('g-disk').innerHTML = line(m.disk);
+    document.getElementById('list').innerHTML = m.containers.map((k) => `
+      <li class="${k.state}">
+        <span class="name">${k.url ? `<a href="https://${esc(k.url)}">${esc(k.name)}</a>` : esc(k.name)}</span>
+        <span class="u">${k.state === 'running' ? esc(k.uptime) : esc(k.state)}</span>
+      </li>`).join('');
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homelab · B · cards</title>
+<style>
+  :root {
+    --bg: #0c0e12; --card: #151820; --card2: #1a1e28; --line: #242937;
+    --fg: #e8eaf0; --dim: #8b91a3;
+    --cpu: #7c9cff; --ram: #c38bff; --disk: #4fd1c5; --ok: #5ee08a; --warn: #f5c451; --bad: #ff6b7a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--fg); min-height: 100vh;
+    font: 15px/1.45 Inter, "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(1200px 600px at 10% -10%, #1b2140 0%, transparent 60%),
+                radial-gradient(900px 500px at 110% 10%, #2a1838 0%, transparent 55%), var(--bg);
+    padding: 32px 24px 48px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+  .logo { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
+          background: linear-gradient(135deg, var(--cpu), var(--ram)); font-weight: 800; color: #0c0e12; }
+  header h1 { font-size: 22px; margin: 0; letter-spacing: -0.02em; }
+  header p { margin: 0; color: var(--dim); font-size: 13px; }
+  .pill { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px;
+          background: rgba(94, 224, 138, .1); color: var(--ok); font-size: 13px; font-weight: 600; border: 1px solid rgba(94, 224, 138, .25); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; flex: none; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 36px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 18px 0; overflow: hidden; }
+  .stat .label { color: var(--dim); font-size: 13px; display: flex; justify-content: space-between; }
+  .stat .value { font-size: 34px; font-weight: 700; letter-spacing: -0.03em; margin: 4px 0 0; }
+  .stat .value small { font-size: 15px; color: var(--dim); font-weight: 500; margin-left: 4px; }
+  .stat svg { display: block; width: calc(100% + 36px); margin: 8px -18px 0; height: 64px; }
+  .meter { height: 8px; border-radius: 99px; background: var(--card2); margin: 18px 0 24px; overflow: hidden; }
+  .meter > i { display: block; height: 100%; border-radius: inherit; }
+  h2 { font-size: 15px; color: var(--dim); font-weight: 600; margin: 0 0 14px; text-transform: uppercase; letter-spacing: .08em; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 16px; }
+  .group { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; transition: transform .15s, border-color .15s; }
+  .group:hover { transform: translateY(-2px); border-color: #343b50; }
+  .group h3 { margin: 0 0 10px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+  .group h3 span { font-size: 12px; color: var(--dim); font-weight: 500; }
+  .ctr { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; }
+  .ctr + .ctr { margin-top: 2px; }
+  .ctr:hover { background: var(--card2); }
+  .ctr .name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctr .name small { display: block; color: var(--dim); font-size: 12px; }
+  .ctr svg { width: 64px; height: 22px; }
+  .running { color: var(--ok); } .exited { color: var(--bad); } .restarting { color: var(--warn); }
+  .restarting.dot { animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  a.site { color: var(--cpu); font-size: 12px; text-decoration: none; }
+  a.site:hover { text-decoration: underline; }
+  footer { color: var(--dim); font-size: 12px; margin-top: 32px; text-align: center; }
+  @media (max-width: 900px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">h</div>
+    <div><h1>homelab</h1><p id="sub"></p></div>
+    <div class="pill" id="pill"><span class="dot"></span><span></span></div>
+  </header>
+
+  <div class="stats">
+    <div class="stat" id="s-cpu"></div>
+    <div class="stat" id="s-ram"></div>
+    <div class="stat" id="s-disk"></div>
+    <div class="stat" id="s-ctr"></div>
+  </div>
+
+  <h2>Services</h2>
+  <div class="groups" id="groups"></div>
+  <footer>mock data · live every 2 s</footer>
+</div>
+<script src="mock-data.js"></script>
+<script>
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const W = 300, H = 64;
+  function spark(id, values, color) {
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <defs><linearGradient id="g-${id}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${color}" stop-opacity=".45"/><stop offset="1" stop-color="${color}" stop-opacity="0"/>
+      </linearGradient></defs>
+      <path d="${MOCK.areaPath(values, W, H)}" fill="url(#g-${id})"/>
+      <path d="${MOCK.linePath(values, W, H)}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    </svg>`;
+  }
+  function stat(label, right, value, unit, svg) {
+    return `<div class="label"><span>${label}</span><span>${right}</span></div>
+            <div class="value">${value}<small>${unit}</small></div>${svg}`;
+  }
+
+  MOCK.subscribe((m) => {
+    const now = m.now();
+    const run = m.running(), total = m.containers.length;
+    document.getElementById('sub').textContent = `${m.host.model} · ${m.host.os} · up ${m.host.uptime}`;
+    const pill = document.getElementById('pill');
+    const allOk = run === total;
+    pill.lastElementChild.textContent = allOk ? 'All systems up' : `${total - run} need attention`;
+    pill.style.color = allOk ? 'var(--ok)' : 'var(--warn)';
+
+    document.getElementById('s-cpu').innerHTML = stat('CPU', `${m.host.cores} cores`, now.cpu.toFixed(0), '%', spark('cpu', m.cpu, '#7c9cff'));
+    document.getElementById('s-ram').innerHTML = stat('Memory', `${m.gib(now.ram)} / ${m.host.ramTotalGiB} GiB`, now.ram.toFixed(0), '%', spark('ram', m.ram, '#c38bff'));
+    document.getElementById('s-disk').innerHTML = stat('Disk', `${m.diskGiB(now.disk)} / ${m.host.diskTotalGiB} GiB`, now.disk.toFixed(0), '%',
+      `<div class="meter"><i style="width:${now.disk}%;background:linear-gradient(90deg,#4fd1c5,#7c9cff)"></i></div>`);
+    document.getElementById('s-ctr').innerHTML = stat('Containers', 'running', run, ` / ${total}`,
+      `<div class="meter"><i style="width:${(run / total) * 100}%;background:linear-gradient(90deg,#5ee08a,#4fd1c5)"></i></div>`);
+
+    const groups = {};
+    m.containers.forEach((k) => (groups[k.project] ??= []).push(k));
+    document.getElementById('groups').innerHTML = Object.entries(groups).map(([proj, list]) => {
+      const up = list.filter((k) => k.state === 'running').length;
+      return `<div class="group"><h3>${esc(proj)}<span>${up}/${list.length} up</span></h3>${list.map((k) => `
+        <div class="ctr">
+          <span class="dot ${k.state}"></span>
+          <span class="name">${esc(k.name)}<small>${k.url ? `<a class="site" href="https://${esc(k.url)}">${esc(k.url)}</a>` : `${esc(k.uptime)}${k.mem ? ' · ' + k.mem + ' MiB' : ''}`}</small></span>
+          <svg viewBox="0 0 64 22" preserveAspectRatio="none"><path d="${MOCK.linePath(k.hist, 64, 22, 40)}" fill="none" stroke="${k.state === 'running' ? '#7c9cff' : '#3a4050'}" stroke-width="1.5"/></svg>
+        </div>`).join('')}</div>`;
+    }).join('');
+  });
+</script>
+</body>
+</html>

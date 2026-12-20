@@ -1,0 +1,45 @@
+# Local test stack on this PC (Docker Desktop): http://localhost:8099
+# The host NIC counters are a static stand-in (dev/netstats), so host traffic reads 0.
+name: status-dev
+
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    container_name: status-dev-socket-proxy
+    read_only: true
+    tmpfs: [/run, /tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment: { CONTAINERS: 1, POST: 0, EVENTS: 0, VERSION: 1, PING: 1 }
+    volumes: [/var/run/docker.sock:/var/run/docker.sock:ro]
+    networks: [docker]
+
+  collector:
+    build: ../collector
+    container_name: status-dev-collector
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment: { TZ: Europe/London, INTERVAL: 3, DOCKER_PROXY: 'status-dev-socket-proxy:2375' }
+    volumes:
+      - public:/public
+      - state:/state
+      - ../sites.json:/config/sites.json:ro
+      - ./netstats:/host/netstats:ro
+    networks: [docker]
+
+  web:
+    image: nginx:alpine
+    container_name: status-dev-web
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    ports: ['127.0.0.1:8099:80']
+    volumes:
+      - ../site:/usr/share/nginx/html:ro
+      - ../nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../headers.conf:/etc/nginx/headers.conf:ro
+      - public:/public:ro
+
+volumes: { public: {}, state: {} }
+networks:
+  docker: { internal: true }
