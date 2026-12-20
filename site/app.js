@@ -112,7 +112,7 @@ function buildRack(containers) {
       <span class="tape">${esc(c.name)}</span>
       <span class="proj">${c.url ? `<a href="https://${esc(c.url)}" rel="noopener">${esc(c.url)}</a>` : esc(c.project)}</span>
       <span class="lcd net"></span>
-      <span class="lcd req${c.url ? '' : ' none'}"></span>
+      <span class="lcd vis${c.url ? '' : ' none'}"></span>
       <span class="lcd cpu"></span>
     </div>
     <div class="drawer" id="d-${i}"><div class="tray"></div></div>`;
@@ -127,10 +127,10 @@ function buildRack(containers) {
   });
 }
 
-function updateRack(containers, hasRequests) {
+function updateRack(containers, hasVisitors) {
   const key = containers.map((c) => `${c.name}|${c.project}|${c.url}`).join(',');
   if (key !== rackKey) { buildRack(containers); rackKey = key; }
-  $('rackwrap').classList.toggle('noreq', !hasRequests);
+  $('rackwrap').classList.toggle('novis', !hasVisitors);
   containers.forEach((c, i) => {
     const u = $('u-' + i);
     const running = c.state === 'running';
@@ -143,7 +143,7 @@ function updateRack(containers, hasRequests) {
     act.style.setProperty('--rate', `${Math.max(0.1, 1.4 - segFrac(traffic) * 0.3).toFixed(2)}s`);
     u.querySelector('.lcd.net').innerHTML = running
       ? `<span class="i">↓${rateShort(c.netIn)}</span> <span class="o">↑${rateShort(c.netOut)}</span>` : '—';
-    if (hasRequests && c.url) u.querySelector('.lcd.req').textContent = `${(c.requests ?? 0).toLocaleString('en-GB')} req`;
+    if (hasVisitors && c.url) u.querySelector('.lcd.vis').textContent = visitorsText(c.visitors ?? 0);
     u.querySelector('.lcd.cpu').textContent = running
       ? `${c.cpu.toFixed(1)}% ${mib(c.mem)}`
       : c.state.toUpperCase();
@@ -176,6 +176,7 @@ function netChart(inv, outv) {
     <path d="${p(inv, 1)}" fill="none" stroke="#6cbcff" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
     <path d="${p(outv, -1)}" fill="none" stroke="#ffc04d" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>`;
 }
+const visitorsText = (n) => `${n.toLocaleString('en-GB')} visitor${n === 1 ? '' : 's'}`;
 function barChart(vals) {
   const max = Math.max(1, peakOf(vals)), bw = W / vals.length;
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${vals.map((v, i) => {
@@ -196,18 +197,19 @@ function drawerHtml(c) {
   const bucket = history.bucketSeconds;
   const total = (a) => gib(a.reduce((s, v) => s + num(v), 0) * bucket, 2);
   const axis = axisFor(h.cpu.length);
-  let reqs;
-  const rh = history?.requests;
-  if (!c.url) reqs = '<h4>REQUESTS</h4><div class="note">not public<br>reached only from inside the homelab</div>';
-  else if (!rh) reqs = '<h4>REQUESTS</h4><div class="note">request counting<br>not set up yet</div>';
+  let vis;
+  const vh = history?.visitors;
+  if (!c.url) vis = '<h4>VISITORS</h4><div class="note">not public<br>reached only from inside the homelab</div>';
+  else if (!vh) vis = '<h4>VISITORS</h4><div class="note">visitor counting<br>not set up yet</div>';
   else {
-    const bars = rh.hosts[c.url] || new Array(24).fill(0);
-    reqs = `<h4>REQUESTS / HOUR<span>${(c.requests ?? 0).toLocaleString('en-GB')} today</span></h4>${barChart(bars)}<div class="axis"><span>24 h ago</span><span>12 h</span><span>now</span></div>`;
+    const bars = (vh.hosts[c.url] || new Array(vh.days).fill(0)).slice();
+    bars[bars.length - 1] = c.visitors ?? bars[bars.length - 1]; // today, live
+    vis = `<h4>VISITORS / DAY<span>${(c.visitors ?? 0).toLocaleString('en-GB')} today</span></h4>${barChart(bars)}<div class="axis"><span>${vh.days} days ago</span><span>${Math.round(vh.days / 2)} d</span><span>today</span></div>`;
   }
   return `
     <div class="chart"><h4>CPU<span>peak ${peakOf(h.cpu).toFixed(1)}%</span></h4>${cpuChart(h.cpu)}${axis}</div>
     <div class="chart"><h4>NETWORK<span><span class="i">↓${total(h.in)}</span> <span class="o">↑${total(h.out)}</span> GiB</span></h4>${netChart(h.in, h.out)}${axis}</div>
-    <div class="chart">${reqs}</div>`;
+    <div class="chart">${vis}</div>`;
 }
 function refreshDrawer(u) {
   const c = live?.containers?.[u.dataset.i];
@@ -246,15 +248,16 @@ function render() {
   meter('out', h.net.out);
   scope(live.live.in, live.live.out);
   $('today').innerHTML = `today <span class="i">↓</span><b>${gib(live.today.in, 2)}</b> <span class="o">↑</span><b>${gib(live.today.out, 2)}</b> GiB`;
-  const req = live.requests;
-  if (req) {
-    $('req').textContent = req.today.toLocaleString('en-GB');
-    $('req').classList.remove('dim');
-    $('reqmin').innerHTML = `<b>${req.perMinute}</b> req/min now`;
+  const vis = live.visitors;
+  if (vis) {
+    const sites = Object.values(vis.hosts).filter((n) => n > 0).length;
+    $('vis').textContent = vis.today.toLocaleString('en-GB');
+    $('vis').classList.remove('dim');
+    $('vismeta').innerHTML = `across <b>${sites}</b> site${sites === 1 ? '' : 's'} · IP + browser`;
   } else {
-    $('req').textContent = '----';
-    $('req').classList.add('dim');
-    $('reqmin').innerHTML = '<span class="note">request counting not set up yet</span>';
+    $('vis').textContent = '----';
+    $('vis').classList.add('dim');
+    $('vismeta').innerHTML = '<span class="note">visitor counting not set up yet</span>';
   }
 
   const running = live.containers.filter((c) => c.state === 'running').length;
@@ -265,7 +268,7 @@ function render() {
   sub.innerHTML = stale
     ? `no fresh data for <b>${duration(age)}</b> · the collector may be down`
     : `<b>${running}/${live.containers.length}</b> running · up <b>${duration(h.uptime)}</b> · load <b>${h.load.map((v) => v.toFixed(2)).join(' ')}</b>${live.dockerOk ? '' : ' · <b>docker unreachable</b>'}`;
-  updateRack(live.containers, !!req);
+  updateRack(live.containers, !!vis);
 }
 
 async function getJson(url) {

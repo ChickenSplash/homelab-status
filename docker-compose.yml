@@ -6,7 +6,7 @@
 #   web           nginx on edge: serves site/ and the JSON read-only
 #
 # The collector and proxy share an internal network with no internet access and no route to edge.
-# edge-proxy (../edge-proxy, its own stack) sends one count line per request to the collector at
+# edge-proxy (../edge-proxy, its own stack) sends one line per request to the collector at
 # 172.31.250.2:5514 over status_logs, the only network the two share. Deploy this stack first.
 name: status
 

@@ -8,13 +8,15 @@ Public status page for the homelab, in a server-rack style: <https://status.chic
 
 `sites.json` maps container names to their public hostnames (from the tunnel ingress).
 
-## Request counts (edge-proxy)
+## Unique visitors (edge-proxy)
 
-Every tunnel hostname points at `http://edge-proxy:80` (`edge-proxy/`, its own stack at `~/homelab/edge-proxy`). It routes by `Host` to each site's container, passing headers through unchanged (sites keep reading `CF-Connecting-IP`), with WebSocket upgrades, 1 h timeouts and no buffering for SSE, streams and uploads. Unknown hostnames get 404 and count as `other`.
+Every tunnel hostname points at `http://edge-proxy:80` (`edge-proxy/`, its own stack at `~/homelab/edge-proxy`). It routes by `Host` to each site's container, passing headers through unchanged (sites keep reading `CF-Connecting-IP`), with WebSocket upgrades, 1 h timeouts and no buffering for SSE, streams and uploads. Unknown hostnames get 404.
 
-For each request it sends one syslog line over UDP to the collector at the fixed address `172.31.250.2:5514` on the internal `status_logs` network: time, host, status, bytes and content type only. **No IP and no path are logged**, and the image's default access log (which would write `X-Forwarded-For` to docker logs) is replaced. Every request counts, the status page's own 3-second polling included (user's choice, 2026-12-19).
+For each page load (status 200, `text/html`) it sends one syslog line over UDP to the collector at the fixed address `172.31.250.2:5514` on the internal `status_logs` network: time, host, status, content type, `CF-Connecting-IP` and user agent. **No path**, and nothing is written to disk: the image's default access log (which would write `X-Forwarded-For` to docker logs) is replaced.
 
-The collector adds them up per site per hour in SQLite (`/state/requests.db`, table `hourly`, kept forever): requests, page views (200 + `text/html`), bytes in and out, 2xx to 5xx.
+The collector counts **unique visitors per site per day** (UK time): one visitor is one IP (IPv6 cut to its /64) plus user agent. Bots (by user agent) and unknown hosts are skipped. Each visitor becomes an HMAC with a random salt held in memory only and replaced at midnight, so visitors can't be linked across days and no IP or user agent is stored. Only counts go to SQLite (`/state/visitors.db`, table `daily (day, host, visitors)`, kept forever); host `*` is every site together, so one person on two sites counts once there. A collector restart forgets the day's hashes, so someone returning later that day counts again.
+
+Limits: phone and PC count as two; one person whose IP changes counts again; people sharing an IP and the same browser version count as one. Weekly or monthly totals are sums of daily counts, not unique people.
 
 Adding a site: a `server` block in `edge-proxy/nginx.conf`, a tunnel rule with service `http://edge-proxy:80` plus its DNS record, and a line in `sites.json`.
 

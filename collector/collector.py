@@ -7,17 +7,21 @@ container (through a read-only Docker socket proxy), then writes two public JSON
   live.json     current values plus the last few minutes of host traffic
   history.json  24 hours in 10-minute buckets, for the host and every container
 
-It also listens for count lines from edge-proxy (syslog over UDP) and keeps request totals
-per site per hour in SQLite (/state/requests.db), kept forever. The lines carry no IP
-address and no path, so nothing personal is stored.
+It also listens for request lines from edge-proxy (syslog over UDP) and counts unique
+visitors per site per day (IP + browser, hashed with a salt that changes daily and is never
+stored). Only the daily counts are kept, in SQLite (/state/visitors.db).
 
 Only allow-listed fields are published: no environment, mounts, images, IDs or IPs.
 """
 
 import datetime as dt
+import hashlib
+import hmac
 import http.client
+import ipaddress
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -35,7 +39,7 @@ PUBLIC = os.environ.get("PUBLIC_DIR", "/public")
 STATE = os.environ.get("STATE_DIR", "/state")
 SITES_FILE = os.environ.get("SITES_FILE", "/config/sites.json")
 TZ = zoneinfo.ZoneInfo(os.environ.get("TZ", "Europe/London"))
-SYSLOG_PORT = int(os.environ.get("SYSLOG_PORT", "5514"))  # 0 turns request counting off
+SYSLOG_PORT = int(os.environ.get("SYSLOG_PORT", "5514"))  # 0 turns visitor counting off
 
 BUCKET = 600  # seconds in one history point
 BUCKETS = 144  # 24 h
@@ -206,106 +210,141 @@ class History:
 
 
 
-# ---------------------------------------------------------------- request counts
+# ---------------------------------------------------------------- unique visitors
 
-class RequestCounter:
-    """Counts edge-proxy requests per site per hour.
+BOT_UA = re.compile(
+    r"bot|crawl|spider|slurp|scan|preview|fetch|monitor|uptime|headless|lighthouse|"
+    r"curl|wget|python|go-http|java/|okhttp|axios|node-fetch|libwww|httpclient|facebookexternalhit",
+    re.I,
+)
 
-    A UDP thread receives one JSON line per request and adds it to an in-memory batch.
-    The main loop flushes the batch into SQLite with an upsert, so the current hour's
-    row grows live and a restart loses only the last few seconds.
+
+def visitor_ip(raw):
+    """The visitor's address; IPv6 cut to its /64, since one device rotates through it."""
+    try:
+        ip = ipaddress.ip_address(str(raw).strip())
+    except ValueError:
+        return None
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False).network_address)
+    return str(ip)
+
+
+class VisitorCounter:
+    """Unique visitors per site per day.
+
+    edge-proxy sends one line per request with the visitor's IP and user agent. Only page
+    loads count (200 + text/html, no bots). Each is reduced to a keyed hash with a random
+    salt that lives in memory only and is replaced at midnight (UK time), so a visitor can't
+    be linked across days and no IP or user agent is ever stored. The day's hashes stay in
+    memory; only the counts go to SQLite (/state/visitors.db, table daily, kept forever).
+
+    A restart loses the hashes, so someone who comes back later that day counts again.
     """
 
-    COLS = ("requests", "pages", "bytes_out", "bytes_in", "s2xx", "s3xx", "s4xx", "s5xx")
+    ALL = "*"  # every site together: one person on two sites counts once here
 
     def __init__(self, hosts, path):
         self.hosts = set(hosts)
         self.lock = threading.Lock()
-        self.pending = {}  # (hour, host) -> [counts in COLS order]
-        self.seconds = deque(maxlen=60)  # (second, count) for the last minute
-        self.received = 0
-        self.db = sqlite3.connect(path)
+        self.day = None
+        self.salt = b""
+        self.seen = {}  # host -> set of hashes, today only
+        self.base = {}  # host -> count already stored today before a restart
+        self.dirty = False
+        self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
-            "CREATE TABLE IF NOT EXISTS hourly (hour INTEGER NOT NULL, host TEXT NOT NULL, "
-            + ", ".join(f"{c} INTEGER NOT NULL DEFAULT 0" for c in self.COLS)
-            + ", PRIMARY KEY (hour, host))"
+            "CREATE TABLE IF NOT EXISTS daily (day TEXT NOT NULL, host TEXT NOT NULL, "
+            "visitors INTEGER NOT NULL, PRIMARY KEY (day, host))"
         )
         self.db.commit()
+        self.roll(time.time())
+
+    def roll(self, now):
+        """Start a new day: fresh salt, no hashes. Call with the lock held (or before threads)."""
+        day = dt.datetime.fromtimestamp(now, TZ).date().isoformat()
+        if day == self.day:
+            return
+        if self.dirty:
+            self.write()  # the last few seconds of the day that just ended
+        self.day = day
+        self.salt = os.urandom(32)
+        self.seen = {}
+        self.base = dict(self.db.execute("SELECT host, visitors FROM daily WHERE day = ?", (day,)).fetchall())
+        self.dirty = False
 
     def host_of(self, raw):
         host = str(raw).lower().split(":", 1)[0]
-        return host if host in self.hosts else "other"  # never store made-up Host headers
+        return host if host in self.hosts else None  # never store made-up Host headers
 
     def listen(self, port):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(("0.0.0.0", port))
-        log(f"counting requests from edge-proxy on udp/{port}")
+        log(f"counting unique visitors from edge-proxy on udp/{port}")
         while True:
             data, _ = sock.recvfrom(8192)
             try:
                 line = data.decode("utf-8", "replace")
-                rec = json.loads(line[line.index("{"):])
-                self.add(rec)
+                self.add(json.loads(line[line.index("{"):]))
             except (ValueError, KeyError, TypeError):
                 continue
 
     def add(self, rec):
-        t = float(rec["t"])
-        status = int(rec["s"])
-        host = self.host_of(rec.get("h", ""))
-        page = status == 200 and str(rec.get("ct", "")).startswith("text/html")
-        row = [1, int(page), int(rec.get("o") or 0), int(rec.get("i") or 0), 0, 0, 0, 0]
-        if 200 <= status < 600:
-            row[4 + status // 100 - 2] = 1
-        key = (int(t // 3600) * 3600, host)
-        sec = int(t)
-        with self.lock:
-            acc = self.pending.setdefault(key, [0] * len(self.COLS))
-            for i, v in enumerate(row):
-                acc[i] += v
-            if self.seconds and self.seconds[-1][0] == sec:
-                self.seconds[-1] = (sec, self.seconds[-1][1] + 1)
-            else:
-                self.seconds.append((sec, 1))
-            self.received += 1
-
-    def flush(self):
-        with self.lock:
-            batch, self.pending = self.pending, {}
-        if not batch:
+        if int(rec["s"]) != 200 or not str(rec.get("ct", "")).startswith("text/html"):
             return
-        cols = ", ".join(self.COLS)
-        marks = ", ".join("?" * len(self.COLS))
-        update = ", ".join(f"{c} = {c} + excluded.{c}" for c in self.COLS)
+        host = self.host_of(rec.get("h", ""))
+        ip = visitor_ip(rec.get("ip", ""))
+        ua = str(rec.get("ua", ""))
+        if not host or not ip or not ua or BOT_UA.search(ua):
+            return
+        with self.lock:
+            self.roll(float(rec["t"]))
+            person = hmac.digest(self.salt, f"{ip}\n{ua}".encode(), "sha256")
+            for key in (host, self.ALL):
+                tag = hashlib.blake2b(person + key.encode(), digest_size=8).digest()
+                bucket = self.seen.setdefault(key, set())
+                if tag not in bucket:
+                    bucket.add(tag)
+                    self.dirty = True
+
+    def write(self):
+        """Store today's counts. Call with the lock held."""
         self.db.executemany(
-            f"INSERT INTO hourly (hour, host, {cols}) VALUES (?, ?, {marks}) "
-            f"ON CONFLICT (hour, host) DO UPDATE SET {update}",
-            [(h, host, *vals) for (h, host), vals in batch.items()],
+            "INSERT INTO daily (day, host, visitors) VALUES (?, ?, ?) "
+            "ON CONFLICT (day, host) DO UPDATE SET visitors = excluded.visitors",
+            [(self.day, h, self.base.get(h, 0) + len(s)) for h, s in self.seen.items()],
         )
         self.db.commit()
+        self.dirty = False
 
-    def per_minute(self, now):
+    def flush(self, now):
         with self.lock:
-            return sum(c for s, c in self.seconds if s > now - 60)
+            self.roll(now)
+            if self.dirty:
+                self.write()
 
-    def today(self, now):
-        midnight = dt.datetime.fromtimestamp(now, TZ).replace(hour=0, minute=0, second=0, microsecond=0)
-        rows = self.db.execute(
-            "SELECT host, SUM(requests) FROM hourly WHERE hour >= ? GROUP BY host",
-            (int(midnight.timestamp()),),
-        ).fetchall()
-        return {h: n for h, n in rows}
+    def today(self):
+        with self.lock:
+            keys = set(self.seen) | set(self.base)
+            per = {h: self.base.get(h, 0) + len(self.seen.get(h, ())) for h in keys}
+        return per.pop(self.ALL, 0), per
 
-    def last_24h(self, now):
-        """Requests per host for each of the last 24 hours (oldest first, current hour last)."""
-        first = int(now // 3600) * 3600 - 23 * 3600
+    def last_days(self, now, days=30):
+        """Visitors per host for each of the last `days` days (oldest first, today last)."""
+        end = dt.datetime.fromtimestamp(now, TZ).date()
+        first = end - dt.timedelta(days=days - 1)
         out = {}
-        for hour, host, n in self.db.execute(
-            "SELECT hour, host, requests FROM hourly WHERE hour >= ?", (first,)
-        ):
-            out.setdefault(host, [0] * 24)[(hour - first) // 3600] = n
-        return {"firstHour": first, "hosts": out}
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT day, host, visitors FROM daily WHERE day >= ?", (first.isoformat(),)
+            ).fetchall()
+        for day, host, n in rows:
+            i = (dt.date.fromisoformat(day) - first).days
+            if 0 <= i < days:
+                out.setdefault("all" if host == self.ALL else host, [0] * days)[i] = n
+        return {"firstDay": first.isoformat(), "days": days, "hosts": out}
+
 
 # ---------------------------------------------------------------- output
 
@@ -344,10 +383,10 @@ class Collector:
         self.prev_ctr = {}  # container id -> counters
         self.last_history_write = 0.0
         self.last_state_write = time.time()
-        self.requests = None
+        self.visitors = None
         if SYSLOG_PORT:
-            self.requests = RequestCounter(self.sites.values(), os.path.join(STATE, "requests.db"))
-            threading.Thread(target=self.requests.listen, args=(SYSLOG_PORT,), daemon=True).start()
+            self.visitors = VisitorCounter(self.sites.values(), os.path.join(STATE, "visitors.db"))
+            threading.Thread(target=self.visitors.listen, args=(SYSLOG_PORT,), daemon=True).start()
 
     # --- one sample
     def sample(self):
@@ -384,18 +423,14 @@ class Collector:
         containers, docker_ok = self.containers(now)
         self.history.forget({c["name"] for c in containers})
 
-        requests = None
-        if self.requests:
-            self.requests.flush()
-            per_host = self.requests.today(now)
-            requests = {
-                "today": sum(per_host.values()),
-                "perMinute": self.requests.per_minute(now),
-                "hosts": per_host,
-            }
+        visitors = None
+        if self.visitors:
+            self.visitors.flush(now)
+            total, per_host = self.visitors.today()
+            visitors = {"today": total, "hosts": per_host}
             for c in containers:
                 if c["url"]:
-                    c["requests"] = per_host.get(c["url"], 0)
+                    c["visitors"] = per_host.get(c["url"], 0)
 
         live = {
             "generated": round(now, 1),
@@ -412,14 +447,14 @@ class Collector:
             },
             "today": {"date": self.today["date"], "in": self.today["in"], "out": self.today["out"]},
             "live": {"in": list(self.live_in), "out": list(self.live_out)},
-            "requests": requests,  # None when request counting is off
+            "visitors": visitors,  # None when visitor counting is off
             "containers": containers,
         }
         write_json(os.path.join(PUBLIC, "live.json"), live)
 
         if now - self.last_history_write >= 60:
             hist = self.history.public(now)
-            hist["requests"] = self.requests.last_24h(now) if self.requests else None
+            hist["visitors"] = self.visitors.last_days(now) if self.visitors else None
             write_json(os.path.join(PUBLIC, "history.json"), hist)
             self.last_history_write = now
         if now - self.last_state_write >= 300:
@@ -514,8 +549,8 @@ class Collector:
                 log("sample failed:", repr(e))
             time.sleep(max(0.2, INTERVAL - (time.time() - started)))
         self.save_state()
-        if self.requests:
-            self.requests.flush()
+        if self.visitors:
+            self.visitors.flush(time.time())
         log("stopped, state saved")
 
 

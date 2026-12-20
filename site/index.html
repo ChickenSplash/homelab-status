@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Live status of the homelab: containers, CPU, memory, disk and network.">
+<meta name="description" content="Live status of the homelab: containers, CPU, memory, disk, network and visitors.">
 <meta name="color-scheme" content="dark">
 <title>homelab · status</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -15,7 +15,7 @@
   <h1>HOMELAB · RACK 01</h1>
   <div class="sub" id="sub">connecting…</div>
   <div class="panel" id="panel"></div>
-  <div class="rack noreq" id="rackwrap">
+  <div class="rack novis" id="rackwrap">
     <div class="netunit">
       <div class="meters">
         <span class="tape">network · enp1s0</span>
@@ -28,16 +28,16 @@
         <span class="lbl i">IN</span><span class="lbl o">OUT</span><span class="lbl t">LAST 3 MIN</span>
       </div>
       <div class="counter">
-        <div class="cap">REQUESTS TODAY</div>
-        <div class="seg7"><span class="val dim" id="req">----</span></div>
-        <div class="small" id="reqmin"></div>
+        <div class="cap">VISITORS TODAY</div>
+        <div class="seg7"><span class="val dim" id="vis">----</span></div>
+        <div class="small" id="vismeta"></div>
         <div class="small" id="today"></div>
       </div>
     </div>
     <div id="rack"></div>
   </div>
   <div class="floor"></div>
-  <footer>blue LED blinks with network traffic · click a unit to pull out its last 24 h<br>CPU is % of the whole machine · sizes in KiB, MiB and GiB</footer>
+  <footer>blue LED blinks with network traffic · click a unit to pull out its history<br>a visitor is one IP + browser per site per day, never stored<br>CPU is % of the whole machine · sizes in KiB, MiB and GiB</footer>
 </div>
 </body>
 </html>

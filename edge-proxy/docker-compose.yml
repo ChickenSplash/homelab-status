@@ -1,7 +1,8 @@
 # edge-proxy: the front door for every tunnel hostname.
-# cloudflared → edge-proxy (routes by Host, sends one count line per request) → each site's container.
-# Count lines go over syslog/UDP to the status collector at a fixed address on status_logs.
-# They hold no IP address and no path: time, host, status, bytes and content type only.
+# cloudflared → edge-proxy (routes by Host, sends one line per request) → each site's container.
+# Lines go over syslog/UDP to the status collector at a fixed address on status_logs, which
+# counts unique visitors per day: time, host, status, content type, IP and user agent, no path.
+# The collector hashes the IP and user agent in memory and stores only daily counts.
 name: edge-proxy
 
 services:
