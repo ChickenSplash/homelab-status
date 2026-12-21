@@ -1,4 +1,4 @@
-# status.chickensplash.dpdns.org: public status page for the homelab (rack style).
+# chickensplash.dpdns.org: public status page for the homelab (rack style).
 # Tunnel hostname → http://status:80 (added through the API with ~/.cloudflared/cert.pem).
 #
 #   socket-proxy  the only thing that touches the Docker socket; read-only container listing and stats

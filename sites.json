@@ -1,13 +1,9 @@
 {
-  "hms": "chickensplash.dpdns.org",
   "files-ui": "files.chickensplash.dpdns.org",
-  "chat-ui": "chat.chickensplash.dpdns.org",
-  "music-ui": "music.chickensplash.dpdns.org",
-  "daily-ui": "daily.chickensplash.dpdns.org",
   "counter": "counter.chickensplash.dpdns.org",
   "mc-stats": "eeg.chickensplash.dpdns.org",
   "mc-stats-creative": "creative-eeg.chickensplash.dpdns.org",
   "minecraft-mods": "minecraft-mods.chickensplash.dpdns.org",
   "since": "since.chickensplash.dpdns.org",
-  "status": "status.chickensplash.dpdns.org"
+  "status": "chickensplash.dpdns.org"
 }

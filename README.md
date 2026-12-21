@@ -1,6 +1,6 @@
 # homelab-status
 
-Public status page for the homelab, in a server-rack style: <https://status.chickensplash.dpdns.org>
+Public status page for the homelab, in a server-rack style: <https://chickensplash.dpdns.org>
 
 - `socket-proxy` (`tecnativa/docker-socket-proxy`): the only container with the Docker socket. Allows `GET /containers/...` only, everything else is 403. Internal network, no internet.
 - `collector` (Python standard library): every 3 s samples host CPU, RAM, disk and the `enp1s0` counters, plus each container's CPU, memory and network through the proxy. Writes allow-listed JSON (`live.json`, `history.json`: 24 h in 10-minute buckets) to the `status_public` volume, and its history to `status_state` every 5 minutes and on stop.
